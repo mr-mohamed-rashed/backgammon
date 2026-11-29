@@ -699,12 +699,13 @@ function BackgammonGameContent() {
     }
 
     // Check Win
-    if (nextOff.white === 15) {
-      handleGameOver('win');
+    const oppColorCheck = playerColor === 'white' ? 'red' : 'white';
+    if (nextOff[playerColor] === 15) {
+      handleGameOver('win', undefined, nextOff, nextBoard);
       return;
     }
-    if (nextOff.red === 15) {
-      handleGameOver('loss');
+    if (nextOff[oppColorCheck] === 15) {
+      handleGameOver('loss', undefined, nextOff, nextBoard);
       return;
     }
 
@@ -820,26 +821,31 @@ function BackgammonGameContent() {
 
 
 
-  const handleGameOver = (outcome: 'win' | 'loss', customPoints?: number) => {
+  const handleGameOver = (
+    outcome: 'win' | 'loss',
+    customPoints?: number,
+    latestOff?: { white: number; red: number },
+    latestBoard?: BoardState
+  ) => {
     let pointsGained = 0;
-    
+
     const winnerColor = outcome === 'win' ? playerColor : (playerColor === 'white' ? 'red' : 'white');
     const loserColor = winnerColor === 'white' ? 'red' : 'white';
-    
+    const effectiveOff = latestOff ?? off;
+    const effectiveBoard = latestBoard ?? board;
+    const targetScore = gameMode === '31' ? 31 : 7;
+
     if (customPoints) {
       pointsGained = customPoints;
     } else {
-      const loserOff = off[loserColor];
-      if (loserOff >= 1) {
-        pointsGained = 1;
+      const loserOff = effectiveOff[loserColor];
+      if (gameMode === '31') {
+        // لعبة 31: لو الخصم مطلعش ولا حجر = 15 نقطة، غير كده = عدد الأحجار المتبقية عند الخصم
+        pointsGained = loserOff === 0 ? 15 : Math.max(1, 15 - loserOff);
       } else {
-        const loserStartPoint = loserColor === 'white' ? 0 : 23;
-        const loserHasCheckerOnStart = board[loserStartPoint]?.some(c => c.color === loserColor);
-        if (loserHasCheckerOnStart) {
-          pointsGained = 3;
-        } else {
-          pointsGained = 2;
-        }
+        // المحبوسة: لو الخصم طلع حجر على الأقل = 1 نقطة، لو مطلعش ولا حجر (محبوسة/مارس) = 2 نقطة
+        void effectiveBoard;
+        pointsGained = loserOff >= 1 ? 1 : 2;
       }
     }
 
@@ -847,17 +853,23 @@ function BackgammonGameContent() {
     if (outcome === 'win') {
       nextScore.white += pointsGained;
       setMatchScore(nextScore);
-      
-      let winType = 'فوز عادي';
-      if (pointsGained === 2) winType = 'مارس';
-      if (pointsGained === 3) winType = 'محبوسة';
+
+      let winType = gameMode === '31'
+        ? (pointsGained === 15 ? 'مارس كامل (15 نقطة)' : `فوز (${pointsGained} نقطة)`)
+        : (pointsGained >= 2 ? 'محبوسة (2 نقطة)' : 'فوز عادي (1 نقطة)');
       if (lang !== 'ar') {
-        winType = pointsGained === 3 ? 'Mahbousa' : pointsGained === 2 ? 'Mars' : 'Normal Win';
+        winType = gameMode === '31'
+          ? (pointsGained === 15 ? 'Full Mars (15 pts)' : `Win (${pointsGained} pts)`)
+          : (pointsGained >= 2 ? 'Mahbousa (2 pts)' : 'Normal Win (1 pt)');
       }
 
-      addLog(lang === 'ar' ? `🏆 فزت بالجولة (${winType})! كسبت +${pointsGained} نقطة. المجموع: ${nextScore.white} / 7` : `🏆 Won round (${winType})! Gained +${pointsGained} pts. Total: ${nextScore.white} / 7`);
-      
-      if (nextScore.white >= 7) {
+      addLog(
+        lang === 'ar'
+          ? `🏆 فزت بالجولة (${winType})! كسبت +${pointsGained} نقطة. المجموع: ${nextScore.white} / ${targetScore}`
+          : `🏆 Won round (${winType})! Gained +${pointsGained} pts. Total: ${nextScore.white} / ${targetScore}`
+      );
+
+      if (nextScore.white >= targetScore) {
         setPhase('gameover');
         window.parent.postMessage({ type: 'GAME_OVER', outcome: 'win', reward: 150 }, '*');
       } else {
@@ -866,17 +878,23 @@ function BackgammonGameContent() {
     } else {
       nextScore.red += pointsGained;
       setMatchScore(nextScore);
-      
-      let winType = 'فوز عادي';
-      if (pointsGained === 2) winType = 'مارس';
-      if (pointsGained === 3) winType = 'محبوسة';
+
+      let winType = gameMode === '31'
+        ? (pointsGained === 15 ? 'مارس كامل (15 نقطة)' : `فوز (${pointsGained} نقطة)`)
+        : (pointsGained >= 2 ? 'محبوسة (2 نقطة)' : 'فوز عادي (1 نقطة)');
       if (lang !== 'ar') {
-        winType = pointsGained === 3 ? 'Mahbousa' : pointsGained === 2 ? 'Mars' : 'Normal Win';
+        winType = gameMode === '31'
+          ? (pointsGained === 15 ? 'Full Mars (15 pts)' : `Win (${pointsGained} pts)`)
+          : (pointsGained >= 2 ? 'Mahbousa (2 pts)' : 'Normal Win (1 pt)');
       }
 
-      addLog(lang === 'ar' ? `💥 خسرت الجولة (${winType})! الخصم كسب +${pointsGained} نقطة. المجموع: ${nextScore.red} / 7` : `💥 Lost round (${winType})! Opponent gained +${pointsGained} pts. Total: ${nextScore.red} / 7`);
-      
-      if (nextScore.red >= 7) {
+      addLog(
+        lang === 'ar'
+          ? `💥 خسرت الجولة (${winType})! الخصم كسب +${pointsGained} نقطة. المجموع: ${nextScore.red} / ${targetScore}`
+          : `💥 Lost round (${winType})! Opponent gained +${pointsGained} pts. Total: ${nextScore.red} / ${targetScore}`
+      );
+
+      if (nextScore.red >= targetScore) {
         setPhase('gameover');
         window.parent.postMessage({ type: 'GAME_OVER', outcome: 'loss', penalty: 50 }, '*');
       } else {
@@ -1394,8 +1412,9 @@ function BackgammonGameContent() {
               {isPlayerTrapped && (
                 <button
                   onClick={() => {
-                    addLog(lang === 'ar' ? '🚩 انسحبت من الدور لأن الطريق مسدود! (15)' : '🚩 Surrendered due to blocked path! (15)');
-                    handleGameOver('loss');
+                    const pts = gameMode === '31' ? 15 : 2;
+                    addLog(lang === 'ar' ? `🚩 انسحبت من الدور لأن الطريق مسدود! (${pts})` : `🚩 Surrendered due to blocked path! (${pts})`);
+                    handleGameOver('loss', pts);
                   }}
                   className="mt-1 w-full px-2 py-1.5 bg-red-600 hover:bg-red-500 text-white font-bold rounded-lg text-[10px] animate-pulse border border-red-400 shadow-[0_0_15px_rgba(220,38,38,0.5)] cursor-pointer active:scale-95 transition-all"
                 >
@@ -1484,11 +1503,11 @@ function BackgammonGameContent() {
           <div className="bg-[#1a0c04] p-5 rounded-2xl border border-amber-900/30 w-full max-w-xs space-y-3">
             <div className="flex justify-between text-xs font-mono font-bold text-amber-100">
               <span>⚪ {lang === 'ar' ? 'الأبيض (أنت)' : 'White (You)'}:</span>
-              <span className="text-amber-400">{matchScore.white} / 31</span>
+              <span className="text-amber-400">{matchScore.white} / {gameMode === '31' ? 31 : 7}</span>
             </div>
             <div className="flex justify-between text-xs font-mono font-bold text-slate-400">
               <span>⚫ {lang === 'ar' ? 'الأسود (عزت)' : 'Black (Ezzo)'}:</span>
-              <span className="text-amber-400">{matchScore.red} / 31</span>
+              <span className="text-amber-400">{matchScore.red} / {gameMode === '31' ? 31 : 7}</span>
             </div>
           </div>
           <button
@@ -1504,16 +1523,16 @@ function BackgammonGameContent() {
         <div className="absolute inset-0 bg-slate-950/95 backdrop-blur z-50 flex flex-col items-center justify-center p-6 text-center space-y-6">
           <span className="text-7xl animate-bounce">👑🏆🪵</span>
           <h3 className="text-2xl font-black text-amber-400">
-            {matchScore.white >= 31 ? (lang === 'ar' ? 'تهانينا! فزت بالبطولة كاملة 🏆!' : 'Victory!') : (lang === 'ar' ? 'هارد لك! فاز عزت بالبطولة 💥.' : 'Defeat!')}
+            {matchScore.white >= (gameMode === '31' ? 31 : 7) ? (lang === 'ar' ? 'تهانينا! فزت بالبطولة كاملة 🏆!' : 'Victory!') : (lang === 'ar' ? 'هارد لك! فاز عزت بالبطولة 💥.' : 'Defeat!')}
           </h3>
           <div className="bg-[#1a0c04] p-5 rounded-2xl border border-amber-900/30 w-full max-w-xs space-y-3">
             <div className="flex justify-between text-xs font-mono font-bold text-amber-100">
               <span>⚪ {lang === 'ar' ? 'الأبيض' : 'White'}:</span>
-              <span className="text-amber-400">{matchScore.white} / 31</span>
+              <span className="text-amber-400">{matchScore.white} / {gameMode === '31' ? 31 : 7}</span>
             </div>
             <div className="flex justify-between text-xs font-mono font-bold text-slate-400">
               <span>⚫ {lang === 'ar' ? 'الأسود' : 'Black'}:</span>
-              <span className="text-amber-400">{matchScore.red} / 31</span>
+              <span className="text-amber-400">{matchScore.red} / {gameMode === '31' ? 31 : 7}</span>
             </div>
           </div>
           <button
