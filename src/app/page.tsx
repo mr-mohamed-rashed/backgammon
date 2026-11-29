@@ -24,25 +24,76 @@ class BackgammonSynth {
     }
   }
 
+  private diceAudio: HTMLAudioElement | null = null;
+
   playDice() {
+    if (typeof window !== 'undefined') {
+      try {
+        if (!this.diceAudio) {
+          this.diceAudio = new Audio('/sounds/dice.mp3');
+          this.diceAudio.volume = 0.7;
+        }
+        this.diceAudio.currentTime = 0;
+        const playPromise = this.diceAudio.play();
+        if (playPromise) {
+          playPromise.catch(() => this.playRealisticSynthDice());
+          return;
+        }
+      } catch {
+        // fallback to realistic synth dice
+      }
+    }
+    this.playRealisticSynthDice();
+  }
+
+  private playRealisticSynthDice() {
     this.initCtx();
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    
-    // Simulate dice rolling sound
-    for (let i = 0; i < 5; i++) {
-      const time = now + i * 0.08;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(300 + Math.random() * 200, time);
-      gain.gain.setValueAtTime(0.08, time);
-      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
-      osc.start(time);
-      osc.stop(time + 0.06);
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // Create a short white-noise buffer for crisp wood/ivory clack transients
+    const bufferSize = Math.floor(ctx.sampleRate * 0.035);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let j = 0; j < bufferSize; j++) {
+      data[j] = (Math.random() * 2 - 1) * Math.exp(-j / (bufferSize * 0.25));
     }
+
+    // Natural bouncing timings (rattle -> final settle clack)
+    const hitOffsets = [0, 0.055, 0.115, 0.19, 0.28, 0.39, 0.52];
+    hitOffsets.forEach((offset, idx) => {
+      const t = now + offset;
+      const vol = idx === hitOffsets.length - 1 ? 0.35 : 0.25 - idx * 0.02;
+
+      // 1. Ivory-on-wood crisp transient (bandpass noise)
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1600 + Math.random() * 900, t);
+      bp.Q.setValueAtTime(2.5, t);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(Math.max(0.08, vol), t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+      noise.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(ctx.destination);
+      noise.start(t);
+
+      // 2. Wooden board body thud
+      const thud = ctx.createOscillator();
+      const tGain = ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(240 + Math.random() * 110, t);
+      thud.frequency.exponentialRampToValueAtTime(90, t + 0.028);
+      tGain.gain.setValueAtTime(Math.max(0.05, vol * 0.7), t);
+      tGain.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
+      thud.connect(tGain);
+      tGain.connect(ctx.destination);
+      thud.start(t);
+      thud.stop(t + 0.03);
+    });
   }
 
   playMove() {
