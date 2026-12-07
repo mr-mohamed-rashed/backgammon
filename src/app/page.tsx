@@ -2,6 +2,13 @@
 
 import { useState, useEffect, useRef, Suspense, useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
+import {
+  getOrCreateGuestIdentity,
+  generateShortCode,
+  joinCafeRoomChannel,
+  saveCafeInvite,
+  type CafePeer,
+} from '@/lib/cafeRoomSync';
 
 // Checker representation
 interface Checker {
@@ -152,7 +159,33 @@ const synth = new BackgammonSynth();
 function BackgammonGameContent() {
   const searchParams = useSearchParams();
   const lang = searchParams.get('lang') === 'en' ? 'en' : 'ar';
-  const userId = searchParams.get('userId') || 'mock-user-developer-admin';
+  const [identity] = useState(() =>
+    getOrCreateGuestIdentity(
+      searchParams.get('userId'),
+      searchParams.get('username'),
+      searchParams.get('avatar')
+    )
+  );
+  const userId = identity.id;
+  const [roomId] = useState<string>(() => searchParams.get('r') || searchParams.get('roomId') || generateShortCode());
+  const [roomPeers, setRoomPeers] = useState<CafePeer[]>([]);
+  const [inviteCopied, setInviteCopied] = useState(false);
+
+  useEffect(() => {
+    const conn = joinCafeRoomChannel({
+      gameKey: 'backgammon',
+      roomId,
+      self: {
+        id: identity.id,
+        username: identity.username,
+        avatar: identity.avatar,
+        isHost: searchParams.get('isHost') !== 'false',
+        joinedAt: Date.now(),
+      },
+      onPeersChange: setRoomPeers,
+    });
+    return () => conn.leave();
+  }, [roomId, identity.id]);
 
   // Game Phases: 'init', 'playing', 'roundover', 'gameover'
   const [phase, setPhase] = useState<'init' | 'playing' | 'roundover' | 'gameover'>('init');
@@ -967,15 +1000,46 @@ function BackgammonGameContent() {
       />
       <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/20 to-black/60 -z-10" />
 
-      <header className="p-4 border-b border-amber-900/30 bg-slate-950/40 flex justify-between items-center z-10">
+      <header className="p-4 border-b border-amber-900/30 bg-slate-950/40 flex justify-between items-center z-10 gap-2">
         <div>
           <h2 className="text-sm font-black text-amber-400 tracking-wider">
             🎲 {lang === 'ar' ? 'لعبة الطاولة الشرقية الكلاسيكية' : 'Classic Backgammon Table'}
           </h2>
           <p className="text-[10px] text-amber-600/70">
-            {lang === 'ar' ? 'لاعب ضد البوت عزت - بطولة الطاولة 150 عملة ذهبية' : 'Player vs Ezzo Bot - 150 Gold Coins Table'}
+            {lang === 'ar'
+              ? `غرفة: ${roomId} • متصلين: ${Math.max(1, roomPeers.length)} • بطولة الطاولة 150 عملة`
+              : `Room: ${roomId} • Online: ${Math.max(1, roomPeers.length)} • 150 Gold Coins`}
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            await saveCafeInvite({
+              code: roomId,
+              gameKey: 'backgammon',
+              roomName: lang === 'ar' ? `غرفة طاولة (${roomId})` : `Backgammon Room (${roomId})`,
+              hostId: identity.id,
+              hostName: identity.username,
+              hostAvatar: identity.avatar,
+              stake: 50,
+              maxPlayers: 2,
+            });
+            if (window.parent !== window) {
+              window.parent.postMessage({ type: 'SHARE_INVITE', roomId, gameKey: 'backgammon', hostName: identity.username, hostAvatar: identity.avatar, stake: 50 }, '*');
+              return;
+            }
+            const shareUrl = `${window.location.origin}${window.location.pathname}?r=${encodeURIComponent(roomId)}`;
+            try {
+              await navigator.clipboard.writeText(shareUrl);
+              setInviteCopied(true);
+              setTimeout(() => setInviteCopied(false), 2000);
+            } catch {}
+          }}
+          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-black text-xs cursor-pointer shrink-0"
+        >
+          {inviteCopied ? (lang === 'ar' ? '✅ تم النسخ' : '✅ Copied') : (lang === 'ar' ? '📤 دعوة' : '📤 Invite')}
+        </button>
 
         {phase === 'playing' && (
           <div className="flex gap-4 items-center bg-slate-950/60 px-4 py-1.5 rounded-xl border border-amber-900/30">
